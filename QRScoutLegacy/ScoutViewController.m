@@ -4,6 +4,8 @@
 #import "ChoiceControl.h"
 #import "CounterControl.h"
 #import "PayloadBuilder.h"
+#import "ScoutRadio.h"
+#import "ScoutOutbox.h"
 
 @interface ScoutViewController () <UITextFieldDelegate, UITextViewDelegate>
 
@@ -46,6 +48,12 @@
 @property (strong, nonatomic) CounterControl *feedingPassingSkill;
 @property (strong, nonatomic) CounterControl *defenseSkill;
 
+@property(nonatomic,strong) ScoutOutbox *box;
+@property(nonatomic,strong) ScoutRadio *radio;
+@property(nonatomic,strong) UILabel *radioLabel;
+@property(nonatomic,strong) UIButton *radioButton;
+@property(nonatomic,copy) NSString *radioStatus;
+@property(nonatomic,strong) NSDictionary *manualEntry;
 @end
 
 
@@ -359,6 +367,7 @@
 }
 
 - (void)configureOutputSection {
+    [self buildRadio];
     self.qrImageView.contentMode = UIViewContentModeScaleAspectFit;
     self.qrImageView.backgroundColor = [UIColor whiteColor];
     self.qrImageView.layer.cornerRadius = 14.0;
@@ -574,6 +583,137 @@
         return;
     }
     [[UIApplication sharedApplication] openURL:updateURL];
+}
+
+- (void)updateRadioLabel {
+    NSUInteger count = 0, conflicts = 0;
+    for (NSDictionary *entry in self.box.entries) {
+        if ([entry[@"status"] isEqual:@"Queued"]) count++;
+        if ([entry[@"status"] isEqual:@"Review with lead"]) conflicts++;
+    }
+    NSString *station = self.box.station ? @[@"Red 1",@"Red 2",@"Red 3",@"Blue 1",@"Blue 2",@"Blue 3"][self.box.station-1] : @"No station";
+    self.radioLabel.text = [NSString stringWithFormat:@"%@ • %lu queued • %lu for review\n%@",station,
+                            (unsigned long)count,(unsigned long)conflicts,self.radioStatus];
+    [self.radioButton setTitle:self.radio.enabled ? @"Stop Bluetooth" : @"Set up Bluetooth" forState:UIControlStateNormal];
+}
+- (UIButton *)radioAction:(NSString *)title selector:(SEL)selector {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setTitle:title forState:UIControlStateNormal];
+    [button addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    return button;
+}
+- (void)buildRadio {
+    NSURL *folder = [[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask] firstObject];
+    self.box = [[ScoutOutbox alloc] initWithURL:[folder URLByAppendingPathComponent:@"Bluetooth.plist"]];
+    self.radio = [[ScoutRadio alloc] initWithBox:self.box];
+    self.radioLabel = [[UILabel alloc] init];
+    self.radioLabel.numberOfLines = 0;
+    self.radioLabel.textColor = [self navyColor];
+    self.radioLabel.textAlignment = NSTextAlignmentCenter;
+    self.radioButton = [self radioAction:@"Set up Bluetooth" selector:@selector(setupRadio)];
+    UIButton *send = [self radioAction:@"Submit Match" selector:@selector(submitBluetooth)];
+    UIButton *history = [self radioAction:@"History / QR" selector:@selector(historyTapped)];
+    [self.contentStack addArrangedSubview:[self sectionWithTitle:@"FieldScout Bluetooth" views:@[
+        self.radioLabel, [self rowWithViews:@[self.radioButton,send,history]]]]];
+    __weak typeof(self) weakSelf = self;
+    self.radio.changed = ^(NSString *status) {
+        weakSelf.radioStatus = status;
+        [weakSelf updateRadioLabel];
+    };
+    self.radioStatus = @"Optional • QR codes work without Bluetooth";
+    [self updateRadioLabel];
+    if (self.box.code && [[NSUserDefaults standardUserDefaults] boolForKey:@"BLEEnabled"]) [self.radio start];
+}
+- (void)setupRadio {
+    if (self.radio.enabled) {
+        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"BLEEnabled"];
+        [self.radio stop];
+        return;
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Connect to FieldScout"
+        message:@"Enter the 10-digit code from FieldScout’s iPad Portal. Stations 1–3 are Red 1–3 and 4–6 are Blue 1–3."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Sheet code"; field.keyboardType = UIKeyboardTypeNumberPad;
+        field.text = self.box.code; field.secureTextEntry = YES;
+    }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Station 1–6"; field.keyboardType = UIKeyboardTypeNumberPad;
+        if (self.box.station) field.text = @(self.box.station).stringValue;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *form = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Connect" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        NSString *slot = form.textFields.lastObject.text;
+        if (slot.length != 1 || ![self.box configure:form.textFields.firstObject.text station:slot.integerValue]) {
+            self.radioStatus = @"Check code and station. Finish queued entries before changing sheets.";
+            [self updateRadioLabel];
+            return;
+        }
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"BLEEnabled"];
+        [self.radio start];
+        [self updateRadioLabel];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)submitBluetooth {
+    if (!self.radio.enabled) {
+        [self showMessageWithTitle:@"Bluetooth off" message:@"Set up Bluetooth first or scan the QR code below."];
+        return;
+    }
+    NSArray *values = [self values];
+    NSString *payload = [PayloadBuilder scannerPayloadFromValues:values];
+    if (![self.box submit:payload match:values[1] team:values[2]]) {
+        [self showMessageWithTitle:@"Could not queue" message:@"Check match, team, QR length and available storage. Use QR if needed."];
+        return;
+    }
+    self.radioStatus = [NSString stringWithFormat:@"Match %@ saved on iPad • waiting for receipt",values[1]];
+    [self updateRadioLabel];
+}
+- (void)historyTapped {
+    if (!self.box.entries.count) {
+        [self showMessageWithTitle:@"No submissions yet" message:@"Submitted matches and their QR codes will appear here."];
+        return;
+    }
+    UIAlertController *list = [UIAlertController alertControllerWithTitle:@"Submitted matches" message:@"Tap a match for its original QR code." preferredStyle:UIAlertControllerStyleAlert];
+    for (NSDictionary *entry in self.box.entries.reverseObjectEnumerator) {
+        NSString *day = [NSDateFormatter localizedStringFromDate:entry[@"date"] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterNoStyle];
+        NSString *title = [NSString stringWithFormat:@"%@ • M%@ • %@ • %@",day,entry[@"match"],entry[@"team"],entry[@"status"]];
+        [list addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            UIViewController *page = [[UIViewController alloc] init];
+            page.title = title;
+            page.view.backgroundColor = UIColor.whiteColor;
+            UIImageView *image = [[UIImageView alloc] initWithImage:[self qrImageFromText:entry[@"payload"]]];
+            image.contentMode = UIViewContentModeScaleAspectFit;
+            image.translatesAutoresizingMaskIntoConstraints = NO;
+            [page.view addSubview:image];
+            [NSLayoutConstraint activateConstraints:@[
+                [image.centerXAnchor constraintEqualToAnchor:page.view.centerXAnchor],
+                [image.centerYAnchor constraintEqualToAnchor:page.view.centerYAnchor],
+                [image.widthAnchor constraintEqualToAnchor:page.view.widthAnchor multiplier:0.65],
+                [image.heightAnchor constraintEqualToAnchor:page.view.heightAnchor multiplier:0.65]]];
+            if ([entry isEqual:self.box.pending] || [entry[@"status"] isEqual:@"Review with lead"]) {
+                self.manualEntry = entry;
+                page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Scanned manually" style:UIBarButtonItemStylePlain target:self action:@selector(confirmManual)];
+            }
+            [self.navigationController pushViewController:page animated:YES];
+        }]];
+    }
+    [list addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:list animated:YES completion:nil];
+}
+- (void)confirmManual {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Saved on the lead laptop?" message:@"Only stop retries after confirming this row in FieldScout." preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Confirmed" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        if ([self.box acknowledge:[@"Q" stringByAppendingString:self.manualEntry[@"id"]]]) {
+            self.radioStatus = @"Manual scan confirmed";
+            [self updateRadioLabel];
+        }
+        [self.navigationController popViewControllerAnimated:YES];
+    }]];
+    [self.navigationController.topViewController presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)resetTapped {

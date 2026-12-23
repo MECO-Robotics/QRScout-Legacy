@@ -1,6 +1,8 @@
 #import <Foundation/Foundation.h>
 #include <string.h>
 #import "PayloadBuilder.h"
+#import "ScoutOutbox.h"
+#include <assert.h>
 
 static void AssertEqual(NSString *actual, NSString *expected, NSString *message) {
     if (![actual isEqualToString:expected]) {
@@ -78,6 +80,31 @@ int main(int argc, const char * argv[]) {
             NSLog(@"FAIL: invalid scanner field count must be rejected");
             return 1;
         }
+        NSURL *file = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID UUID].UUIDString]];
+        ScoutOutbox *box = [[ScoutOutbox alloc] initWithURL:file];
+        assert(![box configure:@"not a code" station:1]);
+        assert(![box configure:@"1234567890" station:7]);
+        assert([box configure:@"1234567890" station:6]);
+        assert([box submit:scannerPayload match:@"12" team:@"8324"]);
+        assert([box submit:scannerPayload match:@"12" team:@"8324"] && box.entries.count == 1);
+        assert(![box configure:@"1234567891" station:6]);
+        NSString *frame = box.frame;
+        assert(frame.length == scannerPayload.length + 17);
+        assert([frame hasSuffix:scannerPayload]);
+        if (argc == 2 && strcmp(argv[1],"--emit-bluetooth-frame") == 0) printf("%s\n",frame.UTF8String);
+        box = [[ScoutOutbox alloc] initWithURL:file];
+        AssertEqual(box.frame,frame,@"Restore pending after restart");
+        NSString *receipt = [@"A" stringByAppendingString:box.pending[@"id"]];
+        assert(![box acknowledge:@"A0000000000000000"]);
+        assert([box acknowledge:receipt] && !box.pending);
+        assert([box submit:scannerPayload match:@"12" team:@"8324"]);
+        assert(![box acknowledge:receipt]);
+        assert([box acknowledge:[@"C" stringByAppendingString:box.pending[@"id"]]]);
+        assert([box.entries.lastObject[@"status"] isEqual:@"Review with lead"]);
+        assert([box.entries.lastObject[@"payload"] isEqual:scannerPayload]);
+        assert([box.frame isEqual:@"-"]);
+        [[NSFileManager defaultManager] removeItemAtURL:file error:NULL];
+
         if (argc == 2 && strcmp(argv[1], "--emit-scanner-payload") == 0) {
             printf("%s\n", scannerPayload.UTF8String);
         }
