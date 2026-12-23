@@ -12,11 +12,12 @@ xcrun --sdk macosx clang \
     -framework Foundation \
     -I "$repository_root/QRScoutLegacy" \
     "$repository_root/scripts/payload_builder_check.m" \
+    "$repository_root/QRScoutLegacy/ScoutOutbox.m" \
     "$repository_root/QRScoutLegacy/PayloadBuilder.m" \
     -o "$temporary_directory/payload_builder_check"
 
-if [[ "${1:-}" == "--emit-scanner-payload" ]]; then
-    "$temporary_directory/payload_builder_check" --emit-scanner-payload
+if [[ "${1:-}" == "--emit-scanner-payload" || "${1:-}" == "--emit-bluetooth-frame" ]]; then
+    "$temporary_directory/payload_builder_check" "$1"
 else
     "$temporary_directory/payload_builder_check"
     echo "Payload contract checks passed."

@@ -112,3 +112,11 @@ unzip -t build/QRScoutLegacy-unsigned.ipa
 Expected results include an arm64 Mach-O executable, `LC_VERSION_MIN_IPHONEOS` version `9.0`, and `MinimumOSVersion` `9.0`.
 
 Compiler and package checks cannot replace a final launch test on the two target OS versions. Before field deployment, sign the app and smoke-test data entry, counter limits, QR scanning, clipboard actions, reset, portrait, and landscape on an iPad mini 2 running iOS 9.3.2 and another running iOS 12.5.8.
+
+## Direct Bluetooth to FieldScout (preview)
+
+Use an updated FieldScout laptop, open **iPad Portal → Start Bluetooth**, and enter its 10-digit code in **Set up Bluetooth** above QR Output. Choose station 1–3 for Red 1–3 or 4–6 for Blue 1–3. On Windows the lead must click Pair for each station. Confirm only expected system pairing requests. Keep QRScout open in the foreground.
+
+Tap **Submit Match** to queue a complete entry on the iPad. Check for a saved receipt. Resetting the form does not erase pending entries. **History / QR** keeps each submitted QR code for scanning even after a restart. If the laptop reports a conflict, scan the original code for review. Confirm **Scanned manually** only after the lead verifies the row. Complete pending transfers before changing code or station. Local history stays on the device, including previous events.
+
+Bluetooth is optional. Stop it to use only the existing QR scanner. No internet or Wi-Fi is needed for this transfer. This preview needs a real-device test with each iPad OS version before competition. Run `bash scripts/test.sh` for payload and queue checks or add `--emit-bluetooth-frame` for a sample FieldScout transfer.

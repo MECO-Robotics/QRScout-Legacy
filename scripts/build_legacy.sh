@@ -43,6 +43,8 @@ sources=(
     ScoutViewController.m
     CounterControl.m
     ChoiceControl.m
+    ScoutRadio.m
+    ScoutOutbox.m
     PayloadBuilder.m
 )
 
@@ -63,6 +65,7 @@ done
     -Wl,-dead_strip \
     -framework UIKit \
     -framework Foundation \
+    -framework CoreBluetooth \
     -framework CoreImage \
     -framework QuartzCore \
     "${objects[@]}" \
